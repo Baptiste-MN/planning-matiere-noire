@@ -3546,13 +3546,16 @@ if(rp){
   <button id="cg-orph" onclick="showCongesOrphans()" style="display:none;background:#F9C22E;color:#111;
     border:0;border-radius:4px;padding:3px 9px;font-family:inherit;font-size:10px;font-weight:700;cursor:pointer;">
     À rattacher</button>
+  <button onclick="window.mnDeconnexion&&window.mnDeconnexion()" title="Se déconnecter"
+    style="background:none;border:1px solid #444;border-radius:4px;color:#999;cursor:pointer;font-family:inherit;font-size:10px;padding:2px 8px;">Déconnexion</button>
   <button onclick="document.getElementById('conges-bar').style.display='none'"
     style="background:none;border:0;color:#666;cursor:pointer;font-size:13px;line-height:1;">&times;</button>
 </div>
 
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import {getDatabase,ref,onValue,set} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+import {getDatabase,ref,onValue as _onValue,set} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 
 const app=initializeApp({
   apiKey:"AIzaSyByf4SmnGJvfkkJVFhfINXikb8I8ge5VRU",
@@ -3564,6 +3567,56 @@ const app=initializeApp({
   appId:"1:583651643354:web:74b78c43316b9d657dfae3"
 });
 const db=getDatabase(app);
+const auth=getAuth(app);
+
+/* ═══ Connexion Google obligatoire ═══
+   La base n'est lisible que par les comptes inscrits dans « acces ».
+   Les écoutes Firebase sont mises en attente et ne démarrent qu'une fois connecté. */
+const enAttente=[]; let ecoutes=[], connecte=false;
+function onValue(r,ok,ko){
+  const go=()=>ecoutes.push(_onValue(r,ok,e=>{
+    if(String(e&&e.message).includes('permission_denied')) accesRefuse();
+    if(ko) ko(e);
+  }));
+  enAttente.push(go); if(connecte) go();
+}
+function ecran(html){
+  let o=document.getElementById('auth-ecran');
+  if(!html){ if(o) o.remove(); return; }
+  if(!o){ o=document.createElement('div'); o.id='auth-ecran';
+    o.style.cssText='position:fixed;inset:0;z-index:900;background:rgba(237,235,228,.97);display:flex;align-items:center;justify-content:center;font-family:"DM Mono",ui-monospace,monospace;';
+    document.body.appendChild(o); }
+  o.innerHTML='<div style="text-align:center;max-width:420px;padding:24px;">'+html+'</div>';
+  const b=o.querySelector('[data-login]'); if(b) b.onclick=connexion;
+  const d=o.querySelector('[data-logout]'); if(d) d.onclick=()=>signOut(auth);
+}
+const BTN='padding:10px 18px;border:1.5px solid #111;background:#111;color:#EDEBE4;font-family:inherit;font-size:11px;letter-spacing:.06em;cursor:pointer;';
+async function connexion(){
+  try{ const p=new GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'}); await signInWithPopup(auth,p); }
+  catch(e){ ecran('<div style="font-size:12px;color:#E63946;margin-bottom:14px;">'+(location.protocol==='file:'
+      ?'Connexion impossible en local : ouvre la page en ligne.':'Connexion refusée : '+e.message)+'</div><button data-login style="'+BTN+'">Réessayer</button>'); }
+}
+function accesRefuse(){
+  const u=auth.currentUser;
+  ecran('<div style="font-size:13px;font-weight:700;margin-bottom:8px;">Accès non autorisé</div>'
+    +'<div style="font-size:11px;color:#666;line-height:1.6;margin-bottom:16px;">'+(u?u.email:'')+' n\'est pas inscrit dans la liste des accès.<br>Demande à Baptiste de t\'ajouter.</div>'
+    +'<button data-logout style="'+BTN+'">Changer de compte</button>');
+}
+onAuthStateChanged(auth,u=>{
+  ecoutes.forEach(off=>{try{off();}catch(e){}}); ecoutes=[];
+  planCharge=false;                        // rien n'est réécrit tant que les données ne sont pas relues
+  if(!u){
+    connecte=false;
+    ecran('<div style="font-size:15px;font-weight:700;letter-spacing:.08em;margin-bottom:6px;">MATIERE NOIRE · PLANNING</div>'
+      +'<div style="font-size:11px;color:#666;margin-bottom:18px;">Connecte-toi avec ton compte Google Matière Noire.</div>'
+      +'<button data-login style="'+BTN+'">Se connecter avec Google</button>');
+    return;
+  }
+  connecte=true; ecran(null);
+  const w=document.getElementById('cg-txt'); if(w) w.textContent='Connecté · '+u.email+' — chargement…';
+  enAttente.forEach(go=>go());
+});
+window.mnDeconnexion=()=>signOut(auth);
 
 // ═══ Table de rattachement manuelle ═══
 // Ne sert que si l'appariement automatique par prénom échoue.
