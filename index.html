@@ -3554,8 +3554,8 @@ if(rp){
 
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import {getDatabase,ref,onValue as _onValue,set} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
-import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import {getDatabase,ref,onValue,set} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js';
+import {getAuth,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 
 const app=initializeApp({
   apiKey:"AIzaSyByf4SmnGJvfkkJVFhfINXikb8I8ge5VRU",
@@ -3569,53 +3569,70 @@ const app=initializeApp({
 const db=getDatabase(app);
 const auth=getAuth(app);
 
-/* ═══ Connexion Google obligatoire ═══
-   La base n'est lisible que par les comptes inscrits dans « acces ».
-   Les écoutes Firebase sont mises en attente et ne démarrent qu'une fois connecté. */
-const enAttente=[]; let ecoutes=[], connecte=false;
-function onValue(r,ok,ko){
-  const go=()=>ecoutes.push(_onValue(r,ok,e=>{
-    if(String(e&&e.message).includes('permission_denied')) accesRefuse();
-    if(ko) ko(e);
-  }));
-  enAttente.push(go); if(connecte) go();
+/* ═══ MN-GATE v1 — connexion Google obligatoire, liste d'accès /acces ═══
+   Bloc identique dans tous les outils : à modifier partout à la fois.
+   Session conservée par Firebase (même domaine) : une connexion vaut pour tous les outils. */
+async function mnGate(){
+  const B='https://www.gstatic.com/firebasejs/10.12.0/';
+  const [F,A,D]=await Promise.all([import(B+'firebase-app.js'),import(B+'firebase-auth.js'),import(B+'firebase-database.js')]);
+  const app=F.getApp(), auth=A.getAuth(app), db=D.getDatabase(app);
+  const g=document.createElement('div'); g.id='mn-gate';
+  g.innerHTML=`<style>
+#mn-gate{position:fixed;inset:0;z-index:2147483000;background:#F7F7F5;color:#14161A;display:flex;align-items:center;justify-content:center;
+  font-family:"Helvetica Neue",Inter,system-ui,sans-serif;font-size:14px;line-height:1.5;padding:24px;box-sizing:border-box}
+#mn-gate .mg{max-width:380px;width:100%}
+#mn-gate .mg-t{font-size:15px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;margin:0 0 4px}
+#mn-gate .mg-s{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11px;color:#8C9199;margin:0 0 22px}
+#mn-gate .mg-m{margin:0 0 16px;color:#5C6169}
+#mn-gate .mg-m b{color:#14161A;font-weight:600}
+#mn-gate .mg-m.err{color:#A63A2B}
+#mn-gate button{font:inherit;font-size:13px;border:1px solid #14161A;background:#14161A;color:#F7F7F5;border-radius:3px;padding:8px 16px;cursor:pointer;margin:0 8px 8px 0}
+#mn-gate button.sec{background:transparent;color:#14161A;border-color:#DDDEDA}
+#mn-gate button:hover{opacity:.85}
+</style><div class="mg"><div class="mg-t">Matiere Noire</div><div class="mg-s"></div><div class="mg-m"></div><div class="mg-a"></div></div>`;
+  document.body.appendChild(g);
+  g.querySelector('.mg-s').textContent=document.title||'';
+  const msg=(h,err)=>{const m=g.querySelector('.mg-m');m.innerHTML=h;m.className='mg-m'+(err?' err':'');};
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const btns=list=>{const a=g.querySelector('.mg-a');a.innerHTML='';
+    list.forEach(([t,f,sec])=>{const b=document.createElement('button');b.textContent=t;if(sec)b.className='sec';b.onclick=f;a.appendChild(b);});};
+  const login=async()=>{
+    try{const p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});await A.signInWithPopup(auth,p);}
+    catch(e){
+      if(e&&(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request'))return;
+      msg(location.protocol==='file:'
+        ?'Connexion impossible depuis un fichier local : ouvrez la page en ligne.'
+        :e&&e.code==='auth/popup-blocked'
+          ?'La fenêtre de connexion a été bloquée par le navigateur. Autorisez les pop-ups pour ce site, puis réessayez.<br>Pop-up blocked: allow pop-ups for this site and retry.'
+          :'Connexion impossible · Sign-in failed<br><small>'+esc(e&&(e.code||e.message))+'</small>',true);
+    }
+  };
+  const ecranConnexion=()=>{msg('Connectez-vous avec votre compte <b>@matiere-noire.paris</b>.<br>Sign in with your Matiere Noire Google account.');
+    btns([['Se connecter avec Google · Sign in',login]]);};
+  msg('Chargement…'); btns([]);
+  return new Promise(resolve=>{
+    let ok=false;
+    A.onAuthStateChanged(auth,async u=>{
+      if(ok){ if(!u) location.reload(); return; }      // déconnexion après ouverture : on revient à l'écran de connexion
+      if(!u){ecranConnexion();return;}
+      msg('Vérification de l’accès…'); btns([]);
+      const email=(u.email||'').toLowerCase();
+      let autorise=false, erreur=null;
+      try{
+        autorise=!!u.emailVerified && (await D.get(D.ref(db,'acces/'+email.replace(/\./g,',')))).exists();
+      }catch(e){
+        if(!/permission/i.test(e&&e.message||'')) erreur=e;  // permission refusée = compte non autorisé
+      }
+      if(autorise){ok=true;g.remove();resolve(u);return;}
+      if(erreur){msg('Impossible de vérifier l’accès (connexion internet ?) · Could not check access.<br><small>'+esc(erreur.message)+'</small>',true);
+        btns([['Réessayer · Retry',()=>location.reload()],['Changer de compte',login,true]]);return;}
+      msg('<b>'+esc(email)+'</b> n’a pas accès à la plateforme. Demandez l’accès à Baptiste.<br>This account has no access. Ask Baptiste.',true);
+      btns([['Changer de compte · Switch account',login],['Se déconnecter',()=>A.signOut(auth),true]]);
+    });
+  });
 }
-function ecran(html){
-  let o=document.getElementById('auth-ecran');
-  if(!html){ if(o) o.remove(); return; }
-  if(!o){ o=document.createElement('div'); o.id='auth-ecran';
-    o.style.cssText='position:fixed;inset:0;z-index:900;background:rgba(237,235,228,.97);display:flex;align-items:center;justify-content:center;font-family:"DM Mono",ui-monospace,monospace;';
-    document.body.appendChild(o); }
-  o.innerHTML='<div style="text-align:center;max-width:420px;padding:24px;">'+html+'</div>';
-  const b=o.querySelector('[data-login]'); if(b) b.onclick=connexion;
-  const d=o.querySelector('[data-logout]'); if(d) d.onclick=()=>signOut(auth);
-}
-const BTN='padding:10px 18px;border:1.5px solid #111;background:#111;color:#EDEBE4;font-family:inherit;font-size:11px;letter-spacing:.06em;cursor:pointer;';
-async function connexion(){
-  try{ const p=new GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'}); await signInWithPopup(auth,p); }
-  catch(e){ ecran('<div style="font-size:12px;color:#E63946;margin-bottom:14px;">'+(location.protocol==='file:'
-      ?'Connexion impossible en local : ouvre la page en ligne.':'Connexion refusée : '+e.message)+'</div><button data-login style="'+BTN+'">Réessayer</button>'); }
-}
-function accesRefuse(){
-  const u=auth.currentUser;
-  ecran('<div style="font-size:13px;font-weight:700;margin-bottom:8px;">Accès non autorisé</div>'
-    +'<div style="font-size:11px;color:#666;line-height:1.6;margin-bottom:16px;">'+(u?u.email:'')+' n\'est pas inscrit dans la liste des accès.<br>Demande à Baptiste de t\'ajouter.</div>'
-    +'<button data-logout style="'+BTN+'">Changer de compte</button>');
-}
-onAuthStateChanged(auth,u=>{
-  ecoutes.forEach(off=>{try{off();}catch(e){}}); ecoutes=[];
-  planCharge=false;                        // rien n'est réécrit tant que les données ne sont pas relues
-  if(!u){
-    connecte=false;
-    ecran('<div style="font-size:15px;font-weight:700;letter-spacing:.08em;margin-bottom:6px;">MATIERE NOIRE · PLANNING</div>'
-      +'<div style="font-size:11px;color:#666;margin-bottom:18px;">Connecte-toi avec ton compte Google Matière Noire.</div>'
-      +'<button data-login style="'+BTN+'">Se connecter avec Google</button>');
-    return;
-  }
-  connecte=true; ecran(null);
-  const w=document.getElementById('cg-txt'); if(w) w.textContent='Connecté · '+u.email+' — chargement…';
-  enAttente.forEach(go=>go());
-});
+/* ═══ fin MN-GATE v1 ═══ */
+await mnGate();
 window.mnDeconnexion=()=>signOut(auth);
 
 // ═══ Table de rattachement manuelle ═══
@@ -3768,7 +3785,13 @@ function resolveProjects(){
   });
 
   // ── projets entrants : les actifs du référentiel que le planning ne connaît pas ──
-  PIPELINE=PIPELINE.filter(function(p){return !p.fromRef;});
+  // Une carte manuelle qui porte le nom d'un projet du référentiel est un doublon :
+  // le référentiel fait foi (carte automatique s'il est actif et pas encore planifié).
+  var refNoms={};
+  REF_PROJECTS.forEach(function(r){ refNoms[norm(r.nom)]=1; r.alias.forEach(function(a){refNoms[norm(a)]=1;}); });
+  var avant=PIPELINE.filter(function(p){return !p.fromRef;}).length;
+  PIPELINE=PIPELINE.filter(function(p){return !p.fromRef && !refNoms[norm(p.name)];});
+  if(PIPELINE.length<avant) setTimeout(function(){ if(planCharge) window.FB_SAVE(); },700);   // nettoie la base
   var dejaLa={};
   PIPELINE.forEach(function(p){dejaLa[norm(p.name)]=1;});
   projAbsents.forEach(function(r){
